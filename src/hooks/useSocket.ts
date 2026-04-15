@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { useDashboardStore } from '../store/dashboardStore';
 import type { MetricaLog, AlertaCriticaPayload } from '../types';
+import apiClient from '../services/api';
 
 /**
  * Hook personalizado para gestionar la conexión de Socket.io.
@@ -12,6 +13,10 @@ import type { MetricaLog, AlertaCriticaPayload } from '../types';
  *   lo que provoca re-renders reactivos SÓLO en los componentes suscritos a esos slices.
  * - No hay setState en componentes para datos de sockets — todo pasa por Zustand.
  * - La conexión se cierra limpiamente en el cleanup del useEffect (evita memory leaks).
+ *
+ * FIX CRÍTICO: El evento 'alerta_critica' NO debe resetear estadoNodos a {0,0,0}.
+ * En su lugar, hace un fetch al endpoint para obtener el estado REAL actualizado.
+ * Resetear a cero antes de tener la respuesta causaba el "parpadeo" del DonutChart.
  */
 export function useSocket(accessToken: string | null) {
   const socketRef = useRef<Socket | null>(null);
@@ -54,12 +59,21 @@ export function useSocket(accessToken: string | null) {
      * Evento: "alerta_critica"
      * Emitido cuando status_code >= 400 o criticidad es 'error'.
      * Muestra notificación visual en el dashboard.
+     *
+     * IMPORTANTE: Se hace fetch del estado actualizado SIN resetear a {0,0,0}.
+     * Resetear antes del fetch causaba que el DonutChart desapareciera.
+     * El estado previo se mantiene hasta que llegue la respuesta actualizada.
      */
     socket.on('alerta_critica', (alerta: AlertaCriticaPayload) => {
       addAlertaCritica(alerta);
-      // También actualizar el estado de nodos en la gráfica de dona
-      // haciendo una petición al backend para refrescar el estado
-      setEstadoNodos({ online: 0, offline: 0, alerta: 0 }); // Reset — el componente hará fetch
+      // Refrescar estado de nodos desde el backend (sin reset destructivo)
+      apiClient
+        .get('/api/metricas/estado-nodos')
+        .then((res) => setEstadoNodos(res.data.data))
+        .catch(() => {
+          // Si falla el fetch, el estado previo se mantiene intacto
+          console.warn('[Socket] No se pudo refrescar estado-nodos tras alerta crítica');
+        });
     });
 
     socket.on('disconnect', (reason) => {

@@ -1,4 +1,4 @@
-import { useEffect, useCallback, useState } from 'react';
+import { useEffect, useCallback, useState, useRef } from 'react';
 import { useAuth0 } from '@auth0/auth0-react';
 import { LineChartRealTime } from '../components/charts/LineChartRealTime';
 import { BarChartHistorico } from '../components/charts/BarChartHistorico';
@@ -34,14 +34,19 @@ export function DashboardPage() {
   const [accessToken, setAccessToken] = useState<string | null>(null);
 
   useEffect(() => {
-    getAccessTokenSilently().then(setAccessToken).catch(console.error);
+    getAccessTokenSilently({
+      authorizationParams: { audience: import.meta.env.VITE_AUTH0_AUDIENCE },
+    })
+      .then(setAccessToken)
+      .catch(console.error);
   }, [getAccessTokenSilently]);
 
   // Inicializar Socket.io con el token — el hook maneja toda la lógica
   useSocket(accessToken);
 
-  // Carga inicial de Nodos
+  // Carga inicial de Nodos — solo después de que el token esté listo
   useEffect(() => {
+    if (!accessToken) return;
     const loadNodos = async () => {
       setIsLoadingNodos(true);
       try {
@@ -57,7 +62,7 @@ export function DashboardPage() {
       }
     };
     loadNodos();
-  }, [setNodos, setNodoSeleccionado, setIsLoadingNodos]);
+  }, [accessToken, setNodos, setNodoSeleccionado, setIsLoadingNodos]);
 
   // Carga de métricas recientes al cambiar el nodo seleccionado
   useEffect(() => {
@@ -73,8 +78,16 @@ export function DashboardPage() {
     loadMetricas();
   }, [nodoSeleccionado, setMetricasRecientes]);
 
+  // useRef para controlar que la carga inicial de gráficas estáticas
+  // ocurra solo UNA vez — sin causar re-renders ni re-ejecuciones del effect
+  const staticChartsLoadedRef = useRef(false);
+
   // Carga de datos para gráficas estáticas (barras y dona)
+  // REGLA: Solo después de que el token esté disponible en el interceptor.
   useEffect(() => {
+    if (!accessToken || staticChartsLoadedRef.current) return;
+    staticChartsLoadedRef.current = true; // Marcar como cargado (sin re-render)
+
     const loadStaticCharts = async () => {
       try {
         const [barRes, donaRes] = await Promise.all([
@@ -88,7 +101,20 @@ export function DashboardPage() {
       }
     };
     loadStaticCharts();
-  }, [setGeneracionAgregada, setEstadoNodos]);
+
+    // Polling cada 30s para mantener el estado de nodos actualizado
+    const interval = setInterval(async () => {
+      try {
+        const donaRes = await apiClient.get('/api/metricas/estado-nodos');
+        setEstadoNodos(donaRes.data.data);
+      } catch (err) {
+        // Silencioso — no resetear el estado si falla el polling
+        console.warn('[Dashboard] Polling estado-nodos falló:', err);
+      }
+    }, 30_000);
+
+    return () => clearInterval(interval);
+  }, [accessToken, setGeneracionAgregada, setEstadoNodos]);
 
   // Handler de filtros para la tabla de logs
   const handleFilterChange = useCallback(async (filters: LogFilters) => {
@@ -110,10 +136,11 @@ export function DashboardPage() {
     }
   }, [setLogs, setIsLoadingLogs]);
 
-  // Cargar logs iniciales
+  // Cargar logs iniciales — solo cuando el token esté listo
   useEffect(() => {
+    if (!accessToken) return;
     handleFilterChange({ nodo_id: '', ubicacion: '', criticidad: '', rango: '' });
-  }, [handleFilterChange]);
+  }, [accessToken, handleFilterChange]);
 
   return (
     <div className="min-h-screen bg-gray-900 text-white">

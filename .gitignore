@@ -4,18 +4,21 @@ node_modules/
 # Build output
 dist/
 
-# Environment variables (nunca commitear secretos)
-.env
-.env.local
-.env.*.local
+pnpm-debug.log*
+lerna-debug.log*
 
-# Vite cache
-.vite/
+node_modules
+dist
+dist-ssr
+*.local
 
-# Editor
-.vscode/
-*.swp
-
-# OS
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
 .DS_Store
-Thumbs.db
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
